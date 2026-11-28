@@ -4,80 +4,125 @@ import re
 from pathlib import Path
 from datetime import datetime, timezone
 
+import argostranslate.package
+import argostranslate.translate
+
 INPUT = Path("discoveries.json")
 OUTPUT = Path("generated_scripts.json")
+
 
 def clean(text):
     return re.sub(r"\s+", " ", text or "").strip()
 
+
+def ensure_translation_model():
+    source = argostranslate.translate.get_language_from_code("en")
+    target = argostranslate.translate.get_language_from_code("es")
+
+    if source and target and source.get_translation(target):
+        return
+
+    print("Installing English-Spanish model...")
+    argostranslate.package.update_package_index()
+
+    packages = argostranslate.package.get_available_packages()
+
+    match = next(
+        (p for p in packages
+         if p.from_code == "en" and p.to_code == "es"),
+        None
+    )
+
+    if match is None:
+        raise RuntimeError("Translation model unavailable")
+
+    argostranslate.package.install_from_path(match.download())
+
+
+def translate(text):
+    if not text:
+        return ""
+    return argostranslate.translate.translate(text, "en", "es")
+
+
 def make_script(story):
-    title = clean(story.get("title", "Unknown mystery"))
+    title = clean(story.get("title", ""))
     summary = clean(story.get("summary", ""))
     url = story.get("url", "")
-    topic = title.rstrip(" .!?")
 
-    es = {
-        "language": "es",
-        "title": f"El misterio de {topic}",
-        "hook": f"¿Sabías que existe una historia fascinante sobre {topic}?",
+    es_title = translate(title)
+    es_summary = translate(summary or title)
+
+    english = {
+        "language": "en",
+        "title": title,
+        "hook": f"What makes this discovery so surprising? {title}",
         "narration": (
-            f"Hoy descubrimos {topic}. "
-            f"Esto es lo que cuenta la fuente original: {summary}. "
-            "Pero antes de sacar conclusiones, "
-            "hay que investigar las pruebas. "
-            "¿Qué explicación te parece más interesante?"
+            f"Here is a story worth investigating: {title}. "
+            f"The source reports: {summary or title}. "
+            "Check the original evidence before reaching a conclusion. "
+            "What would you investigate next?"
         ),
         "duration_target_seconds": 45,
-        "description": f"Descubre esta historia: {topic}.",
-        "hashtags": ["#Curiosidades", "#Misterios", "#Historia"],
+        "description": f"Explore the story behind {title}.",
+        "hashtags": ["#Curiosities", "#Mysteries", "#Discovery"],
         "sources": [url]
     }
 
-    en = {
-        "language": "en",
-        "title": f"The mystery of {topic}",
-        "hook": f"Have you heard this fascinating story about {topic}?",
+    spanish = {
+        "language": "es",
+        "title": es_title,
+        "hook": f"¿Qué hace tan sorprendente este descubrimiento? {es_title}",
         "narration": (
-            f"Today we explore {topic}. "
-            f"Here is what the original source says: {summary}. "
-            "Before reaching any conclusion, "
-            "we need to examine the evidence. "
-            "What explanation do you find most interesting?"
+            f"Esta es una historia que merece investigarse: {es_title}. "
+            f"La fuente informa de lo siguiente: {es_summary}. "
+            "Hay que comprobar las pruebas antes de sacar conclusiones. "
+            "¿Qué investigarías a continuación?"
         ),
         "duration_target_seconds": 45,
-        "description": f"Discover this story: {topic}.",
-        "hashtags": ["#Curiosities", "#Mysteries", "#History"],
+        "description": f"Descubre la historia de {es_title}.",
+        "hashtags": ["#Curiosidades", "#Misterios", "#Descubrimientos"],
         "sources": [url]
     }
 
     return {
-        "id": re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")[:60],
+        "id": re.sub(
+            r"[^a-z0-9]+", "-", title.lower()
+        ).strip("-")[:60],
         "status": "draft",
         "approved": False,
-        "es": es,
-        "en": en,
-        "fact_check_required": True,
-        "visuals": "Use original or licensed footage",
-        "music": "Use original or licensed music"
+        "es": spanish,
+        "en": english,
+        "translation_engine": "Argos Translate",
+        "fact_check_required": True
     }
+
 
 def main():
     if not INPUT.exists():
-        raise SystemExit("ERROR: discoveries.json not found")
+        raise SystemExit("discoveries.json not found")
 
     data = json.loads(INPUT.read_text(encoding="utf-8"))
     stories = data.get("items", [])
+
+    if not stories:
+        raise SystemExit("No research stories available")
+
+    ensure_translation_model()
 
     drafts = []
 
     for story in stories:
         if story.get("url", "").startswith("https://"):
-            drafts.append(make_script(story))
+            try:
+                drafts.append(make_script(story))
+            except Exception as error:
+                print("Draft error:", error)
 
     result = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "total_drafts": len(drafts),
-        "notice": "Drafts only. Verify facts and translations before publication.",
+        "notice": "Machine translation. Verify before publication.",
         "items": drafts
     }
 
@@ -86,8 +131,9 @@ def main():
         encoding="utf-8"
     )
 
-    print("NEXUS AI script generation completed.")
+    print("Bilingual generation completed.")
     print("Drafts generated:", len(drafts))
+
 
 if __name__ == "__main__":
     main()
